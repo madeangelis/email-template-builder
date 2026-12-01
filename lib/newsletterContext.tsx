@@ -12,6 +12,7 @@ import type {
   Corresponsal,
   Editorial,
   Encabezado,
+  EstiloSeccion,
   Footer,
   LibroRecomendado,
   Newsletter,
@@ -19,6 +20,7 @@ import type {
   NotaEditora,
   ParseWarning,
   PlantillaChrome,
+  SeccionNoticias,
   UltimasActualizaciones,
 } from "@/types/newsletter";
 
@@ -33,15 +35,25 @@ function generarId(prefijo: string): string {
   return `${prefijo}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function crearNoticiaVacia(conPais: boolean): Noticia {
+export function crearNoticiaVacia(): Noticia {
   return {
     id: generarId("noticia"),
-    pais: conPais ? "" : undefined,
+    pais: "",
     titulo: "",
     fuente: "",
     texto: "",
     link: "",
     linkTexto: "Leer más",
+  };
+}
+
+export function crearSeccionVacia(estilo: EstiloSeccion): SeccionNoticias {
+  return {
+    id: generarId("seccion"),
+    titulo: estilo === "regionales" ? "Regionales" : "",
+    eyebrow: "",
+    estilo,
+    noticias: [],
   };
 }
 
@@ -53,9 +65,8 @@ export function newsletterVacio(): Newsletter {
   return {
     encabezado: { titulo: "", subtitulo: "", sitioWeb: "", edicion: "", mes: "", anio: "" },
     editorial: { titulo: "", parrafos: [], firmaNombre: "", firmaEmail: "", firmaCargo: "" },
-    noticiasBreves: [],
+    secciones: [],
     ultimasActualizaciones: { texto: "", link: "", linkTexto: "" },
-    noticiasPorPais: [],
     libroRecomendado: {
       seccionTitulo: "",
       subtitulo: "",
@@ -73,11 +84,9 @@ export function newsletterVacio(): Newsletter {
       linkBajaSuscripcion: "",
     },
     chrome: {
-      eyebrowInternacionales: "Últimas actualizaciones",
-      tituloInternacionales: "Internacionales",
-      tituloRegionales: "Regionales",
       eyebrowNotaEditora: "NOTA DE LA EDITORA",
       tituloFooterRLG: "RLG",
+      colorTitulosFooter: "rgba(255,255,255,0.5)",
       logoUrl: "https://www.gerontologia.org/wp-content/uploads/2025/12/cropped-logo_gerontologia.png",
       imagenLibroUrl: "https://www.gerontologia.org/wp-content/uploads/2022/04/Opcion-por-la-vejez.jpg",
     },
@@ -87,8 +96,6 @@ export function newsletterVacio(): Newsletter {
 /* ------------------------------------------------------------------ */
 /* Reducer                                                              */
 /* ------------------------------------------------------------------ */
-
-type SeccionNoticias = "noticiasBreves" | "noticiasPorPais";
 
 interface State {
   newsletter: Newsletter;
@@ -103,10 +110,14 @@ type Action =
   | { type: "UPDATE_EDITORIAL_PARRAFO"; index: number; value: string }
   | { type: "ADD_EDITORIAL_PARRAFO" }
   | { type: "REMOVE_EDITORIAL_PARRAFO"; index: number }
-  | { type: "UPDATE_NOTICIA"; seccion: SeccionNoticias; id: string; patch: Partial<Noticia> }
-  | { type: "ADD_NOTICIA"; seccion: SeccionNoticias }
-  | { type: "REMOVE_NOTICIA"; seccion: SeccionNoticias; id: string }
-  | { type: "REORDER_NOTICIAS"; seccion: SeccionNoticias; fromIndex: number; toIndex: number }
+  | { type: "ADD_SECCION"; estilo: EstiloSeccion }
+  | { type: "REMOVE_SECCION"; seccionId: string }
+  | { type: "UPDATE_SECCION"; seccionId: string; patch: Partial<Omit<SeccionNoticias, "id" | "noticias">> }
+  | { type: "REORDER_SECCIONES"; fromIndex: number; toIndex: number }
+  | { type: "UPDATE_NOTICIA"; seccionId: string; id: string; patch: Partial<Noticia> }
+  | { type: "ADD_NOTICIA"; seccionId: string }
+  | { type: "REMOVE_NOTICIA"; seccionId: string; id: string }
+  | { type: "REORDER_NOTICIAS"; seccionId: string; fromIndex: number; toIndex: number }
   | { type: "UPDATE_ULTIMAS_ACTUALIZACIONES"; patch: Partial<UltimasActualizaciones> }
   | { type: "UPDATE_LIBRO"; patch: Partial<LibroRecomendado> }
   | { type: "UPDATE_NOTA_EDITORA"; patch: Partial<Omit<NotaEditora, "corresponsales">> }
@@ -130,6 +141,14 @@ function moverElemento<T>(lista: T[], fromIndex: number, toIndex: number): T[] {
   const [movido] = copia.splice(fromIndex, 1);
   copia.splice(toIndex, 0, movido);
   return copia;
+}
+
+function mapSeccion(
+  secciones: SeccionNoticias[],
+  seccionId: string,
+  fn: (seccion: SeccionNoticias) => SeccionNoticias
+): SeccionNoticias[] {
+  return secciones.map((sec) => (sec.id === seccionId ? fn(sec) : sec));
 }
 
 function reducer(state: State, action: Action): State {
@@ -185,34 +204,78 @@ function reducer(state: State, action: Action): State {
         },
       };
 
+    case "ADD_SECCION":
+      return {
+        ...state,
+        newsletter: {
+          ...newsletter,
+          secciones: [...newsletter.secciones, crearSeccionVacia(action.estilo)],
+        },
+      };
+
+    case "REMOVE_SECCION":
+      return {
+        ...state,
+        newsletter: {
+          ...newsletter,
+          secciones: newsletter.secciones.filter((sec) => sec.id !== action.seccionId),
+        },
+      };
+
+    case "UPDATE_SECCION":
+      return {
+        ...state,
+        newsletter: {
+          ...newsletter,
+          secciones: mapSeccion(newsletter.secciones, action.seccionId, (sec) => ({
+            ...sec,
+            ...action.patch,
+          })),
+        },
+      };
+
+    case "REORDER_SECCIONES":
+      return {
+        ...state,
+        newsletter: {
+          ...newsletter,
+          secciones: moverElemento(newsletter.secciones, action.fromIndex, action.toIndex),
+        },
+      };
+
     case "UPDATE_NOTICIA":
       return {
         ...state,
         newsletter: {
           ...newsletter,
-          [action.seccion]: newsletter[action.seccion].map((n) =>
-            n.id === action.id ? { ...n, ...action.patch } : n
-          ),
+          secciones: mapSeccion(newsletter.secciones, action.seccionId, (sec) => ({
+            ...sec,
+            noticias: sec.noticias.map((n) => (n.id === action.id ? { ...n, ...action.patch } : n)),
+          })),
         },
       };
 
-    case "ADD_NOTICIA": {
-      const conPais = action.seccion === "noticiasPorPais";
+    case "ADD_NOTICIA":
       return {
         ...state,
         newsletter: {
           ...newsletter,
-          [action.seccion]: [...newsletter[action.seccion], crearNoticiaVacia(conPais)],
+          secciones: mapSeccion(newsletter.secciones, action.seccionId, (sec) => ({
+            ...sec,
+            noticias: [...sec.noticias, crearNoticiaVacia()],
+          })),
         },
       };
-    }
 
     case "REMOVE_NOTICIA":
       return {
         ...state,
         newsletter: {
           ...newsletter,
-          [action.seccion]: newsletter[action.seccion].filter((n) => n.id !== action.id),
+          secciones: mapSeccion(newsletter.secciones, action.seccionId, (sec) => ({
+            ...sec,
+            noticias: sec.noticias.filter((n) => n.id !== action.id),
+          })),
         },
       };
 
@@ -221,11 +284,10 @@ function reducer(state: State, action: Action): State {
         ...state,
         newsletter: {
           ...newsletter,
-          [action.seccion]: moverElemento(
-            newsletter[action.seccion],
-            action.fromIndex,
-            action.toIndex
-          ),
+          secciones: mapSeccion(newsletter.secciones, action.seccionId, (sec) => ({
+            ...sec,
+            noticias: moverElemento(sec.noticias, action.fromIndex, action.toIndex),
+          })),
         },
       };
 
@@ -331,10 +393,17 @@ interface NewsletterContextValue {
   updateEditorialParrafo: (index: number, value: string) => void;
   addEditorialParrafo: () => void;
   removeEditorialParrafo: (index: number) => void;
-  updateNoticia: (seccion: SeccionNoticias, id: string, patch: Partial<Noticia>) => void;
-  addNoticia: (seccion: SeccionNoticias) => void;
-  removeNoticia: (seccion: SeccionNoticias, id: string) => void;
-  reorderNoticias: (seccion: SeccionNoticias, fromIndex: number, toIndex: number) => void;
+  addSeccion: (estilo: EstiloSeccion) => void;
+  removeSeccion: (seccionId: string) => void;
+  updateSeccion: (
+    seccionId: string,
+    patch: Partial<Omit<SeccionNoticias, "id" | "noticias">>
+  ) => void;
+  reorderSecciones: (fromIndex: number, toIndex: number) => void;
+  updateNoticia: (seccionId: string, id: string, patch: Partial<Noticia>) => void;
+  addNoticia: (seccionId: string) => void;
+  removeNoticia: (seccionId: string, id: string) => void;
+  reorderNoticias: (seccionId: string, fromIndex: number, toIndex: number) => void;
   updateUltimasActualizaciones: (patch: Partial<UltimasActualizaciones>) => void;
   updateLibro: (patch: Partial<LibroRecomendado>) => void;
   updateNotaEditora: (patch: Partial<Omit<NotaEditora, "corresponsales">>) => void;
@@ -376,22 +445,40 @@ export function NewsletterProvider({ children }: { children: ReactNode }) {
     (index: number) => dispatch({ type: "REMOVE_EDITORIAL_PARRAFO", index }),
     []
   );
+  const addSeccion = useCallback(
+    (estilo: EstiloSeccion) => dispatch({ type: "ADD_SECCION", estilo }),
+    []
+  );
+  const removeSeccion = useCallback(
+    (seccionId: string) => dispatch({ type: "REMOVE_SECCION", seccionId }),
+    []
+  );
+  const updateSeccion = useCallback(
+    (seccionId: string, patch: Partial<Omit<SeccionNoticias, "id" | "noticias">>) =>
+      dispatch({ type: "UPDATE_SECCION", seccionId, patch }),
+    []
+  );
+  const reorderSecciones = useCallback(
+    (fromIndex: number, toIndex: number) =>
+      dispatch({ type: "REORDER_SECCIONES", fromIndex, toIndex }),
+    []
+  );
   const updateNoticia = useCallback(
-    (seccion: SeccionNoticias, id: string, patch: Partial<Noticia>) =>
-      dispatch({ type: "UPDATE_NOTICIA", seccion, id, patch }),
+    (seccionId: string, id: string, patch: Partial<Noticia>) =>
+      dispatch({ type: "UPDATE_NOTICIA", seccionId, id, patch }),
     []
   );
   const addNoticia = useCallback(
-    (seccion: SeccionNoticias) => dispatch({ type: "ADD_NOTICIA", seccion }),
+    (seccionId: string) => dispatch({ type: "ADD_NOTICIA", seccionId }),
     []
   );
   const removeNoticia = useCallback(
-    (seccion: SeccionNoticias, id: string) => dispatch({ type: "REMOVE_NOTICIA", seccion, id }),
+    (seccionId: string, id: string) => dispatch({ type: "REMOVE_NOTICIA", seccionId, id }),
     []
   );
   const reorderNoticias = useCallback(
-    (seccion: SeccionNoticias, fromIndex: number, toIndex: number) =>
-      dispatch({ type: "REORDER_NOTICIAS", seccion, fromIndex, toIndex }),
+    (seccionId: string, fromIndex: number, toIndex: number) =>
+      dispatch({ type: "REORDER_NOTICIAS", seccionId, fromIndex, toIndex }),
     []
   );
   const updateUltimasActualizaciones = useCallback(
@@ -438,6 +525,10 @@ export function NewsletterProvider({ children }: { children: ReactNode }) {
       updateEditorialParrafo,
       addEditorialParrafo,
       removeEditorialParrafo,
+      addSeccion,
+      removeSeccion,
+      updateSeccion,
+      reorderSecciones,
       updateNoticia,
       addNoticia,
       removeNoticia,
@@ -460,6 +551,10 @@ export function NewsletterProvider({ children }: { children: ReactNode }) {
       updateEditorialParrafo,
       addEditorialParrafo,
       removeEditorialParrafo,
+      addSeccion,
+      removeSeccion,
+      updateSeccion,
+      reorderSecciones,
       updateNoticia,
       addNoticia,
       removeNoticia,

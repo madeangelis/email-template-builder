@@ -50,3 +50,37 @@ export function FieldTextarea({
     </label>
   );
 }
+
+interface FieldSelectProps<T extends string> {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: { value: T; label: string }[];
+  hint?: string;
+}
+
+export function FieldSelect<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  hint,
+}: FieldSelectProps<T>) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className={baseInputClass}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {hint && <span className="mt-1 block text-xs text-gray-400">{hint}</span>}
+    </label>
+  );
+}

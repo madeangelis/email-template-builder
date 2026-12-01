@@ -2,6 +2,7 @@ import type {
   Corresponsal,
   Newsletter,
   Noticia,
+  SeccionNoticias,
 } from "@/types/newsletter";
 
 /* ------------------------------------------------------------------ */
@@ -96,12 +97,19 @@ function renderFuenteYTexto(n: Noticia): string {
 }
 
 /**
- * Noticia de la sección "Internacionales" (noticiasBreves).
+ * Noticia de una sección "destacadas" (ej. "Internacionales" o un Especial).
  * Reproduce el triple anidado de tablas que trae la plantilla real
  * para cada bloque — se preserva tal cual: es un patrón típico de
  * herramientas de armado de emails (Stripo/BEE) que garantiza
  * espaciado consistente en Outlook, y no hay beneficio en "limpiarlo".
  */
+/** Badge de país sobre el título, solo si la noticia lo tiene (en una sección "destacadas" es opcional). */
+function renderBadgePais(n: Noticia): string {
+  const pais = (n.pais ?? "").trim();
+  if (!pais) return "";
+  return `<span class="subheading" style="${ADJUST}${SUBHEADING_STYLE}">${escapeHtml(pais)}</span>\n                              `;
+}
+
 function renderNoticiaBreve(n: Noticia, utm: UtmContext): string {
   return `
               <tr style="${ADJUST}">
@@ -112,7 +120,7 @@ function renderNoticiaBreve(n: Noticia, utm: UtmContext): string {
                         <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">
                           <tr style="${ADJUST}">
                             <td class="text-services" style="${TD_RESET}padding:10px 10px 0;text-align:left;" align="left">
-                              <h3 style="${ADJUST}${TITLE_SERIF_18}">${escapeHtml(n.titulo)}</h3>
+                              ${renderBadgePais(n)}<h3 style="${ADJUST}${TITLE_SERIF_18}">${escapeHtml(n.titulo)}</h3>
                               <p style="${ADJUST}color:${TEXT_BODY};">${renderFuenteYTexto(n)}</p>
                               <p style="${ADJUST}color:${TEXT_BODY};">
                                 <a href="${withUtm(safeHref(n.link), utm)}" class="btn btn-primary" style="${ADJUST}${BTN_STYLE}">${escapeHtml(n.linkTexto || "Leer más")}</a>
@@ -128,7 +136,7 @@ function renderNoticiaBreve(n: Noticia, utm: UtmContext): string {
 }
 
 /**
- * Noticia de la sección "por país" (noticiasPorPais). Estructura más
+ * Noticia de una sección "regionales". Estructura más
  * simple (doble anidado) e incluye el badge de país como "subheading".
  */
 function renderNoticiaPais(n: Noticia, utm: UtmContext): string {
@@ -166,7 +174,7 @@ function renderNoticiaPais(n: Noticia, utm: UtmContext): string {
 function renderCorresponsal(c: Corresponsal): string {
   return `
                           <li style="${ADJUST}list-style:none;margin-bottom:10px;">
-                            ${escapeHtml(c.pais)}:<br style="${ADJUST}" /><a href="mailto:${escapeHtml(c.email)}" style="${ADJUST}text-decoration:none;color:rgba(255,255,255,1);">${escapeHtml(c.nombre)}</a>
+                            ${escapeHtml(c.pais)}:<br style="${ADJUST}" /><a href="mailto:${escapeHtml(c.email)}" style="${ADJUST}text-decoration:none;color:#fff;">${escapeHtml(c.nombre)}</a>
                           </li>`;
 }
 
@@ -237,11 +245,15 @@ function renderEditorialRow(newsletter: Newsletter, utm: UtmContext): string {
     ? `<a href="mailto:${escapeHtml(editorial.firmaEmail)}" style="${ADJUST}">${escapeHtml(editorial.firmaNombre)}</a>`
     : escapeHtml(editorial.firmaNombre);
 
+  const subtitulo = (editorial.subtitulo ?? "").trim()
+    ? `\n                    <p style="${ADJUST}color:${TEXT_BODY};text-align:center;"><strong>${escapeHtml((editorial.subtitulo ?? "").trim())}</strong></p>`
+    : "";
+
   return `
               <tr style="${ADJUST}">
                 <td style="${TD_RESET}padding:2.5em;background:${BG_SECTION};">
                   <div class="heading-section" style="${ADJUST}text-align:center;padding:0 20px;">
-                    <h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(editorial.titulo)}</h2>
+                    <h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(editorial.titulo)}</h2>${subtitulo}
                     <p style="${ADJUST}color:${TEXT_BODY};text-align:left;">${cuerpo}</p>
                     <p style="${ADJUST}color:${TEXT_BODY};text-align:left;">
                       ${firmaLine}<br />${escapeHtml(editorial.firmaCargo)}
@@ -251,14 +263,20 @@ function renderEditorialRow(newsletter: Newsletter, utm: UtmContext): string {
               </tr>`;
 }
 
-function renderInternacionalesSection(newsletter: Newsletter, utm: UtmContext): string {
-  const items = newsletter.noticiasBreves.map((n) => renderNoticiaBreve(n, utm)).join("");
+function renderEyebrow(seccion: SeccionNoticias): string {
+  const eyebrow = (seccion.eyebrow ?? "").trim();
+  if (!eyebrow) return "";
+  return `<span class="subheading" style="${ADJUST}${SUBHEADING_STYLE}">${escapeHtml(eyebrow)}</span>\n                    `;
+}
+
+/** Bloque único: título (y rótulo opcional) arriba y las noticias agrupadas debajo. */
+function renderSeccionDestacadas(seccion: SeccionNoticias, utm: UtmContext): string {
+  const items = seccion.noticias.map((n) => renderNoticiaBreve(n, utm)).join("");
   return `
               <tr style="${ADJUST}">
                 <td style="${TD_RESET}padding:2.5em;background:${BG_SECTION};">
                   <div class="heading-section" style="${ADJUST}text-align:center;padding:0 30px;">
-                    <span class="subheading" style="${ADJUST}${SUBHEADING_STYLE}">${escapeHtml(newsletter.chrome.eyebrowInternacionales)}</span>
-                    <h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(newsletter.chrome.tituloInternacionales)}</h2>
+                    ${renderEyebrow(seccion)}<h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(seccion.titulo)}</h2>
                   </div>
                   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="${TABLE_RESET}">${items}
                   </table>
@@ -266,18 +284,29 @@ function renderInternacionalesSection(newsletter: Newsletter, utm: UtmContext): 
               </tr>`;
 }
 
-function renderNoticiasPorPaisSection(newsletter: Newsletter, utm: UtmContext): string {
-  if (newsletter.noticiasPorPais.length === 0) return "";
+/** Fila de título propia y una tarjeta por noticia, con el país como badge. */
+function renderSeccionRegionales(seccion: SeccionNoticias, utm: UtmContext): string {
   const heading = `
               <tr style="${ADJUST}">
                 <td class="bg_light" style="${TD_RESET}width:100%;padding:2.5em;background:${BG_SECTION};">
                   <div class="heading-section" style="${ADJUST}text-align:center;padding:30px 30px;">
-                    <h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(newsletter.chrome.tituloRegionales)}</h2>
+                    ${renderEyebrow(seccion)}<h2 style="${ADJUST}${TITLE_SERIF_28}">${escapeHtml(seccion.titulo)}</h2>
                   </div>
                 </td>
               </tr>`;
-  const items = newsletter.noticiasPorPais.map((n) => renderNoticiaPais(n, utm)).join("");
-  return heading + items;
+  return heading + seccion.noticias.map((n) => renderNoticiaPais(n, utm)).join("");
+}
+
+/** Dibuja todas las secciones en el orden del boletín; una sección sin noticias no se muestra. */
+function renderSecciones(newsletter: Newsletter, utm: UtmContext): string {
+  return newsletter.secciones
+    .filter((seccion) => seccion.noticias.length > 0)
+    .map((seccion) =>
+      seccion.estilo === "regionales"
+        ? renderSeccionRegionales(seccion, utm)
+        : renderSeccionDestacadas(seccion, utm)
+    )
+    .join("");
 }
 
 function renderLibroRecomendadoRow(newsletter: Newsletter): string {
@@ -319,7 +348,7 @@ function renderFooterColumnaRLG(newsletter: Newsletter, utm: UtmContext): string
                   <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">
                     <tr style="${ADJUST}">
                       <td style="${TD_RESET}text-align:left;padding-right:10px;" align="left">
-                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:#ffffff;font-size:16px;">${escapeHtml(newsletter.chrome.tituloFooterRLG)}</h3>
+                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:${escapeHtml(newsletter.chrome.colorTitulosFooter)};font-size:16px;">${escapeHtml(newsletter.chrome.tituloFooterRLG)}</h3>
                         <p style="${ADJUST}color:#fff;font-size:12px;">${escapeHtml(encabezado.subtitulo)}</p>
                         <a href="${withUtm("https://www.gerontologia.org", utm)}" style="${ADJUST}color:#fff;font-size:12px;" target="_blank" rel="noopener noreferrer">
                           ${escapeHtml(encabezado.sitioWeb)}
@@ -337,11 +366,11 @@ function renderFooterColumnaContacto(newsletter: Newsletter): string {
                   <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">
                     <tr style="${ADJUST}">
                       <td style="${TD_RESET}text-align:left;padding-left:5px;padding-right:5px;" align="left">
-                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:#ffffff;font-size:16px;">Contacto</h3>
+                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:${escapeHtml(newsletter.chrome.colorTitulosFooter)};font-size:16px;">Contacto</h3>
                         <ul style="${ADJUST}margin:0;padding:0;font-size:12px;">
                           <li style="${ADJUST}list-style:none;margin-bottom:10px;">
                             <span class="text" style="${ADJUST}">Editora responsable:
-                              <br style="${ADJUST}" /><a href="mailto:${escapeHtml(footer.editoraResponsableEmail)}" style="${ADJUST}text-decoration:none;color:rgba(255,255,255,1);">${escapeHtml(footer.editoraResponsableNombre)}</a><br style="${ADJUST}" />${escapeHtml(footer.editoraResponsableCargo)}</span>
+                              <br style="${ADJUST}" /><a href="mailto:${escapeHtml(footer.editoraResponsableEmail)}" style="${ADJUST}text-decoration:none;color:#fff;">${escapeHtml(footer.editoraResponsableNombre)}</a><br style="${ADJUST}" />${escapeHtml(footer.editoraResponsableCargo)}</span>
                           </li>
                         </ul>
                       </td>
@@ -357,7 +386,7 @@ function renderFooterColumnaCorresponsales(newsletter: Newsletter): string {
                   <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">
                     <tr style="${ADJUST}">
                       <td style="${TD_RESET}text-align:left;padding-left:10px;" align="left">
-                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:#ffffff;font-size:16px;">Corresponsales</h3>
+                        <h3 class="heading" style="${ADJUST}font-family:'Playfair Display',serif;margin-top:0;color:${escapeHtml(newsletter.chrome.colorTitulosFooter)};font-size:16px;">Corresponsales</h3>
                         <ul style="${ADJUST}margin:0;padding:0;font-size:12px;">${corresponsales.map(renderCorresponsal).join("")}
                         </ul>
                       </td>
@@ -388,7 +417,7 @@ function renderFooterBottomRow(newsletter: Newsletter): string {
                       <td style="${TD_RESET}text-align:right;padding-left:5px;padding-right:5px;font-size:12px;" align="right">
                         <!-- {unsubscription_url} lo completa la plataforma de envío al mandar la campaña: NO se reemplaza con el link del .docx. -->
                         <p style="${ADJUST}color:${TEXT_BODY};">
-                          <a href="{unsubscription_url}" style="${ADJUST}text-decoration:none;color:rgba(255,255,255,0.4);">Desuscribirse</a>
+                          <a href="{unsubscription_url}" style="${ADJUST}text-decoration:none;color:#fff;">Desuscribirse</a>
                         </p>
                       </td>
                     </tr>
@@ -425,7 +454,7 @@ export function generateHtml(newsletter: Newsletter): string {
       <table align="center" role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">${renderLogoRow(newsletter, utm)}
         <tr>
           <td style="${TD_RESET}">
-            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">${renderEdicionRow(newsletter, utm)}${renderEditorialRow(newsletter, utm)}${renderInternacionalesSection(newsletter, utm)}${renderNoticiasPorPaisSection(newsletter, utm)}${renderLibroRecomendadoRow(newsletter)}${renderNotaEditoraRow(newsletter)}
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="${TABLE_RESET}">${renderEdicionRow(newsletter, utm)}${renderEditorialRow(newsletter, utm)}${renderSecciones(newsletter, utm)}${renderLibroRecomendadoRow(newsletter)}${renderNotaEditoraRow(newsletter)}
             </table>
           </td>
         </tr>

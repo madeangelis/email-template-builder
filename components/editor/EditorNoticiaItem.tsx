@@ -1,14 +1,14 @@
 "use client";
 
-import type { Noticia } from "@/types/newsletter";
+import type { EstiloSeccion, Noticia } from "@/types/newsletter";
 import { FieldInput, FieldTextarea } from "./EditorField";
 
 interface EditorNoticiaItemProps {
   noticia: Noticia;
   index: number;
   total: number;
-  /** Si true, muestra el campo "país" (sección "noticias por país"). */
-  conPais: boolean;
+  /** Define el texto de ayuda del campo país: obligatorio en "regionales", opcional en "destacadas". */
+  estilo: EstiloSeccion;
   onChange: (patch: Partial<Noticia>) => void;
   onRemove: () => void;
   onMoveUp: () => void;
@@ -19,7 +19,7 @@ export default function EditorNoticiaItem({
   noticia,
   index,
   total,
-  conPais,
+  estilo,
   onChange,
   onRemove,
   onMoveUp,
@@ -60,15 +60,13 @@ export default function EditorNoticiaItem({
       </div>
 
       <div className="space-y-3">
-        {conPais && (
-          <FieldInput
-            label="País"
-            value={noticia.pais ?? ""}
-            onChange={(pais) => onChange({ pais })}
-            placeholder="ARGENTINA"
-            hint="Se muestra en mayúsculas como badge sobre el título"
-          />
-        )}
+        <FieldInput
+          label={estilo === "regionales" ? "País" : "País (opcional)"}
+          value={noticia.pais ?? ""}
+          onChange={(pais) => onChange({ pais })}
+          placeholder="ARGENTINA"
+          hint="Se muestra en mayúsculas como badge sobre el título"
+        />
 
         <FieldInput
           label="Título"

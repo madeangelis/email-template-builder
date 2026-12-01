@@ -26,6 +26,13 @@ export default function EditorEditorial() {
           value={editorial.titulo}
           onChange={(titulo) => updateEditorial({ titulo })}
         />
+        <FieldInput
+          label="Subtítulo destacado (opcional)"
+          value={editorial.subtitulo ?? ""}
+          onChange={(subtitulo) => updateEditorial({ subtitulo })}
+          placeholder="25 de Noviembre, Día Internacional de..."
+          hint="Se muestra centrado y en negrita entre el título y el cuerpo"
+        />
 
         <div className="space-y-3">
           <span className="block text-xs font-medium text-gray-600">Párrafos</span>

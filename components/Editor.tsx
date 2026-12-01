@@ -3,7 +3,7 @@
 import EditorWarnings from "./editor/EditorWarnings";
 import EditorEncabezado from "./editor/EditorEncabezado";
 import EditorEditorial from "./editor/EditorEditorial";
-import EditorNoticiasSection from "./editor/EditorNoticiasSection";
+import EditorSecciones from "./editor/EditorSecciones";
 import EditorLibroRecomendado from "./editor/EditorLibroRecomendado";
 import EditorNotaEditora from "./editor/EditorNotaEditora";
 import EditorFooter from "./editor/EditorFooter";
@@ -21,18 +21,7 @@ export default function Editor() {
       <EditorWarnings />
       <EditorEncabezado />
       <EditorEditorial />
-      <EditorNoticiasSection
-        seccion="noticiasBreves"
-        titulo="Noticias Internacionales"
-        descripcion="Sección breve, sin badge de país"
-        conPais={false}
-      />
-      <EditorNoticiasSection
-        seccion="noticiasPorPais"
-        titulo="Noticias por País"
-        descripcion="Cada tarjeta muestra el país como badge"
-        conPais={true}
-      />
+      <EditorSecciones />
       <EditorLibroRecomendado />
       <EditorNotaEditora />
       <EditorFooter />

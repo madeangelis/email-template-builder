@@ -4,12 +4,14 @@ import type {
   Encabezado,
   Footer,
   LibroRecomendado,
+  EstiloSeccion,
   Newsletter,
   Noticia,
   NotaEditora,
   ParseResult,
   ParseWarning,
   PlantillaChrome,
+  SeccionNoticias,
   UltimasActualizaciones,
 } from "@/types/newsletter";
 import { sanitizeInlineHtml, stripInlineHtml } from "@/lib/sanitize";
@@ -105,7 +107,9 @@ function isNoticiaBlock(block: Block): boolean {
 }
 
 function splitFuenteYTexto(body: string): { fuente?: string; texto: string } {
-  const match = body.match(/^([\w.-]+\.[a-zA-Z]{2,4})\.\s+([\s\S]+)$/);
+  // Si el punto del título quedó fuera de la negrita, el cuerpo arranca con ". gob.mx. ...":
+  // se ignora esa puntuación suelta solo para detectar la fuente.
+  const match = body.replace(/^[\s.]+/, "").match(/^([\w.-]+\.[a-zA-Z]{2,4})\.\s+([\s\S]+)$/);
   if (!match) return { texto: body.trim() };
   return { fuente: match[1].trim(), texto: match[2].trim() };
 }
@@ -131,13 +135,39 @@ function splitTituloFuenteTextoSinNegrita(
   };
 }
 
+/**
+ * Países que se reconocen aunque falte el punto después del nombre
+ * ("PARAGUAY envejece: ..."). Lista cerrada a propósito: es determinística
+ * y evita confundir siglas (ONU, OMS) con países.
+ */
+const PAISES_CONOCIDOS = [
+  "Argentina", "Bolivia", "Brasil", "Chile", "Colombia", "Costa Rica", "Cuba",
+  "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Haití",
+  "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Portugal",
+  "Puerto Rico", "República Dominicana", "Uruguay", "Venezuela",
+];
+const PAIS_POR_NOMBRE_NORMALIZADO = new Map(PAISES_CONOCIDOS.map((p) => [normalize(p), p]));
+
+/**
+ * Separa el país del título. Dos convenciones del boletín:
+ *  1. "PAÍS. Resto del título" → el país va aparte, el título queda sin prefijo.
+ *  2. "PAÍS resto del título" (sin punto, el país es parte de la oración): si es
+ *     un país conocido se usa como badge y el título conserva el nombre en
+ *     formato normal ("Paraguay envejece: ...").
+ */
 function splitPaisYTitulo(titulo: string): { pais?: string; titulo: string } {
-  const match = titulo.match(/^([A-ZÁÉÍÓÚÑ]{2,}(?:\s[A-ZÁÉÍÓÚÑ]{2,})*)\.\s*([\s\S]+)$/);
-  if (!match) return { titulo };
-  return { pais: match[1].trim(), titulo: match[2].trim() };
+  const conPunto = titulo.match(/^([A-ZÁÉÍÓÚÑ]{2,}(?:\s[A-ZÁÉÍÓÚÑ]{2,})*)\.\s*([\s\S]+)$/);
+  if (conPunto) return { pais: conPunto[1].trim(), titulo: conPunto[2].trim() };
+
+  const sinPunto = titulo.match(/^([A-ZÁÉÍÓÚÑ]{2,}(?:\s[A-ZÁÉÍÓÚÑ]{2,})*)\s+(\S[\s\S]*)$/);
+  if (sinPunto) {
+    const canonico = PAIS_POR_NOMBRE_NORMALIZADO.get(normalize(sinPunto[1]));
+    if (canonico) return { pais: sinPunto[1].trim(), titulo: `${canonico} ${sinPunto[2].trim()}` };
+  }
+  return { titulo };
 }
 
-function parseNoticiaBlock(block: Block, id: string, detectPais: boolean): Noticia {
+function parseNoticiaBlock(block: Block, id: string): Noticia {
   const leerMasRun = getTrailingLeerMasRun(block)!;
   const contentRuns = block.runs.slice(0, block.runs.length - 1);
   const hasStrongRun = contentRuns.some((r) => r.type === "strong" && r.text.trim());
@@ -184,9 +214,7 @@ function parseNoticiaBlock(block: Block, id: string, detectPais: boolean): Notic
     texto = split.texto;
   }
 
-  const { pais, titulo } = detectPais
-    ? splitPaisYTitulo(tituloCompleto)
-    : { pais: undefined, titulo: tituloCompleto };
+  const { pais, titulo } = splitPaisYTitulo(tituloCompleto);
 
   return {
     id,
@@ -255,6 +283,45 @@ function extractMesAnio(edicion: string): { mes: string; anio: string } {
   return { mes: normalize(match[1]), anio: match[2] };
 }
 
+/* ------------------------------------------------------------------ */
+/* Marcadores y títulos de sección                                     */
+/*                                                                      */
+/* El documento ya no se recorre con una secuencia rígida: las partes  */
+/* conocidas se reconocen por su contenido (marcadores) y cualquier    */
+/* título de sección nuevo ("Especial 25N", "Especial 8M"...) abre una */
+/* sección propia. Lo que no se pueda clasificar queda como warning.   */
+/* ------------------------------------------------------------------ */
+
+function textoMarcador(block: Block): string {
+  return firstStrongText(block) || block.text;
+}
+
+const esMarcadorLibro = (b: Block) => startsWithNormalized(textoMarcador(b), "opcion por la vejez");
+const esMarcadorNota = (b: Block) => startsWithNormalized(textoMarcador(b), "nota de la editora");
+const esMarcadorUltimas = (b: Block) => startsWithNormalized(firstStrongText(b), "ultimas actualizaciones");
+const esMarcador = (b: Block) => esMarcadorLibro(b) || esMarcadorNota(b) || esMarcadorUltimas(b);
+
+function runsSignificativos(block: Block): Run[] {
+  return block.runs.filter((r) => r.text.trim() !== "");
+}
+
+function esSoloNegrita(block: Block): boolean {
+  const runs = runsSignificativos(block);
+  return runs.length > 0 && runs.every((r) => r.type === "strong");
+}
+
+/** Párrafo corto en negrita (o con estilo de encabezado), sin links ni cuerpo. */
+function esTituloDeSeccion(block: Block): boolean {
+  const runs = runsSignificativos(block);
+  if (runs.length === 0 || runs.some((r) => r.type === "link")) return false;
+  const esEncabezadoWord = block.tag === "h1" || block.tag === "h2" || block.tag === "h3";
+  return (esSoloNegrita(block) || esEncabezadoWord) && block.text.length <= 140;
+}
+
+/* ------------------------------------------------------------------ */
+/* Parser principal                                                    */
+/* ------------------------------------------------------------------ */
+
 export function parseNewsletterHtml(html: string): ParseResult {
   const container = document.createElement("div");
   container.innerHTML = html;
@@ -265,6 +332,7 @@ export function parseNewsletterHtml(html: string): ParseResult {
   const next = () => blocks[i++];
   const peek = () => blocks[i];
 
+  /* --- Encabezado (4 líneas fijas) --- */
   const tituloBlock = next();
   const subtituloBlock = next();
   const sitioWebBlock = next();
@@ -281,6 +349,7 @@ export function parseNewsletterHtml(html: string): ParseResult {
     anio,
   };
 
+  /* --- Editorial: título, subtítulo destacado opcional, párrafos y firma --- */
   const editorialTituloBlock = next();
   if (!editorialTituloBlock || !startsWithNormalized(editorialTituloBlock.text, "editorial")) {
     warnings.push({
@@ -290,145 +359,245 @@ export function parseNewsletterHtml(html: string): ParseResult {
   }
 
   const parrafos: string[] = [];
-  let firmaNombre = "";
-  let firmaEmail: string | undefined;
+  let subtitulo: string | undefined;
+  let esPrimerParrafo = true;
 
-  while (peek() && !isSoleLinkBlock(peek())?.href?.startsWith("mailto:") && !isNoticiaBlock(peek())) {
+  while (
+    peek() &&
+    !esMarcador(peek()) &&
+    !isSoleLinkBlock(peek())?.href?.startsWith("mailto:") &&
+    !isNoticiaBlock(peek())
+  ) {
     const block = next();
-    const html = sanitizeInlineHtml(runsToRawHtml(block.runs));
-    if (stripInlineHtml(html)) parrafos.push(html);
+    const htmlParrafo = sanitizeInlineHtml(runsToRawHtml(block.runs));
+    const textoParrafo = stripInlineHtml(htmlParrafo);
+    if (!textoParrafo) continue;
+
+    // Una primera línea toda en negrita es la frase destacada de la editorial
+    // (ej. "25 de Noviembre, Día Internacional..."), no un párrafo del cuerpo.
+    if (esPrimerParrafo && esSoloNegrita(block)) {
+      subtitulo = textoParrafo;
+    } else {
+      parrafos.push(htmlParrafo);
+    }
+    esPrimerParrafo = false;
   }
 
-  const firmaBlock = peek();
-  const firmaLink = firmaBlock ? isSoleLinkBlock(firmaBlock) : null;
+  let firmaNombre = "";
+  let firmaEmail: string | undefined;
+  let firmaCargo = "";
+
+  const firmaLink = peek() ? isSoleLinkBlock(peek()) : null;
   if (firmaLink?.href?.startsWith("mailto:")) {
     next();
     firmaNombre = firmaLink.text.trim();
     firmaEmail = firmaLink.href.replace("mailto:", "").trim();
+
+    const candidato = peek();
+    if (candidato && !isNoticiaBlock(candidato) && !esMarcador(candidato) && !esTituloDeSeccion(candidato)) {
+      firmaCargo = next().text;
+    }
   } else {
     warnings.push({ mensaje: "No se encontró la firma de la Editorial (link mailto)." });
   }
 
-  const firmaCargo = !isNoticiaBlock(peek()) ? next()?.text ?? "" : "";
-
   const editorial: Editorial = {
     titulo: editorialTituloBlock?.text ?? "",
+    subtitulo,
     parrafos,
     firmaNombre,
     firmaEmail,
     firmaCargo,
   };
 
-  const noticiasBreves: Noticia[] = [];
-  let contador = 1;
-  while (peek() && isNoticiaBlock(peek())) {
-    noticiasBreves.push(parseNoticiaBlock(next(), `noticia-breve-${contador}`, false));
-    contador++;
-  }
+  /* --- Secciones de noticias (hasta "Opción por la Vejez" o la Nota) ---
+   *
+   * Reglas:
+   *  - Un título de sección (negrita sola) abre una sección con ese título.
+   *  - Noticias sin título previo abren la sección por defecto:
+   *    antes de "Últimas Actualizaciones" → "Internacionales" (con su rótulo);
+   *    después → "Regionales".
+   *  - "Últimas Actualizaciones" cierra la sección en curso: lo que sigue es regional.
+   */
+  const secciones: SeccionNoticias[] = [];
+  let actual: SeccionNoticias | null = null;
+  let ultimasActualizaciones: UltimasActualizaciones = { texto: "", link: "", linkTexto: "" };
+  let ultimasEncontradas = false;
 
-  const ultimasBlock = next();
-  const ultimasLink = ultimasBlock?.runs.find((r) => r.type === "link");
-  if (!ultimasBlock || !startsWithNormalized(firstStrongText(ultimasBlock), "ultimas actualizaciones")) {
-    warnings.push({
-      mensaje: 'No se encontró el bloque "Últimas Actualizaciones" en la posición esperada.',
-      contexto: ultimasBlock?.text,
-    });
-  }
-  const ultimasActualizaciones: UltimasActualizaciones = {
-    texto: firstStrongText(ultimasBlock) || "Últimas Actualizaciones:",
-    link: ultimasLink?.href ?? "",
-    linkTexto: ultimasLink?.text.trim() ?? "",
+  const abrirSeccion = (titulo: string | null): SeccionNoticias => {
+    const estilo: EstiloSeccion = ultimasEncontradas ? "regionales" : "destacadas";
+    const seccion: SeccionNoticias = {
+      id: `seccion-${secciones.length + 1}`,
+      titulo: titulo ?? (ultimasEncontradas ? "Regionales" : "Internacionales"),
+      eyebrow: titulo === null && !ultimasEncontradas ? "Últimas actualizaciones" : undefined,
+      estilo,
+      noticias: [],
+    };
+    secciones.push(seccion);
+    return seccion;
   };
 
-  const noticiasPorPais: Noticia[] = [];
-  contador = 1;
-  while (peek() && isNoticiaBlock(peek())) {
-    noticiasPorPais.push(parseNoticiaBlock(next(), `noticia-pais-${contador}`, true));
-    contador++;
+  while (peek() && !esMarcadorLibro(peek()) && !esMarcadorNota(peek())) {
+    const block = next();
+
+    if (esMarcadorUltimas(block)) {
+      const link = block.runs.find((r) => r.type === "link");
+      ultimasActualizaciones = {
+        texto: firstStrongText(block) || "Últimas Actualizaciones:",
+        link: link?.href ?? "",
+        linkTexto: link?.text.trim() ?? "",
+      };
+      ultimasEncontradas = true;
+      actual = null;
+      continue;
+    }
+
+    if (isNoticiaBlock(block)) {
+      const seccion: SeccionNoticias = actual ?? abrirSeccion(null);
+      actual = seccion;
+      seccion.noticias.push(
+        parseNoticiaBlock(block, `noticia-${secciones.length}-${seccion.noticias.length + 1}`)
+      );
+      continue;
+    }
+
+    if (esTituloDeSeccion(block)) {
+      actual = abrirSeccion(block.text.trim());
+      continue;
+    }
+
+    if (block.text.trim()) {
+      warnings.push({
+        mensaje: "Se ignoró un párrafo que no se pudo clasificar entre las noticias.",
+        contexto: block.text,
+      });
+    }
   }
 
-  const libroTituloBlock = next();
-  if (!libroTituloBlock || !startsWithNormalized(firstStrongText(libroTituloBlock) || libroTituloBlock.text, "opcion por la vejez")) {
+  if (!ultimasEncontradas) {
     warnings.push({
-      mensaje: 'No se encontró la sección "Opción por la Vejez" en la posición esperada.',
-      contexto: libroTituloBlock?.text,
+      mensaje:
+        'No se encontró la línea "Últimas Actualizaciones". Las noticias se agruparon según los títulos de sección del documento.',
     });
   }
 
-  const librosLineasPlanas: string[] = [];
-  let libroLinkRun: Run | null = null;
-  while (peek() && !libroLinkRun) {
-    const block = peek();
-    const soleLink = isSoleLinkBlock(block);
-    if (soleLink) {
-      libroLinkRun = soleLink;
-      next();
-      break;
-    }
-    if (isNoticiaBlock(block) || startsWithNormalized(firstStrongText(block), "nota de la editora")) {
-      break;
-    }
-    librosLineasPlanas.push(next().text);
-  }
-
-  const libroRecomendado: LibroRecomendado = {
-    seccionTitulo: libroTituloBlock?.text ?? "Opción por la Vejez",
-    subtitulo: librosLineasPlanas.length > 1 ? librosLineasPlanas[0] : undefined,
-    autor: librosLineasPlanas.length > 0 ? librosLineasPlanas[librosLineasPlanas.length - 1] : "",
-    linkDescarga: libroLinkRun?.href ?? "",
-    textoLink: libroLinkRun?.text.trim() ?? "",
+  /* --- Opción por la Vejez --- */
+  let libroRecomendado: LibroRecomendado = {
+    seccionTitulo: "Opción por la Vejez",
+    autor: "",
+    linkDescarga: "",
+    textoLink: "",
   };
 
-  const notaBlock = next();
-  const notaEditora = parseNotaEditora(notaBlock, warnings);
+  if (peek() && esMarcadorLibro(peek())) {
+    const libroTituloBlock = next();
+    const lineas: string[] = [];
+    let libroLinkRun: Run | null = null;
 
-  const footer = parseFooter(blocks, i, warnings);
+    while (peek() && !libroLinkRun) {
+      const block = peek();
+      const soleLink = isSoleLinkBlock(block);
+      if (soleLink) {
+        libroLinkRun = soleLink;
+        next();
+        break;
+      }
+      if (isNoticiaBlock(block) || esMarcadorNota(block)) break;
+      lineas.push(next().text);
+    }
 
-  // El .docx nunca trae estos textos/URLs (son "chrome" fijo de la
-  // plantilla, no contenido editorial), así que se completan con los
-  // valores actuales de la plantilla real. Quedan editables en el
-  // Editor por si se necesita ajustar alguno puntualmente.
+    libroRecomendado = {
+      seccionTitulo: libroTituloBlock.text,
+      subtitulo: lineas.length > 1 ? lineas[0] : undefined,
+      autor: lineas.length > 0 ? lineas[lineas.length - 1] : "",
+      linkDescarga: libroLinkRun?.href ?? "",
+      textoLink: libroLinkRun?.text.trim() ?? "",
+    };
+  } else {
+    warnings.push({
+      mensaje: 'No se encontró la sección "Opción por la Vejez".',
+      contexto: peek()?.text,
+    });
+  }
+
+  /* --- Nota de la Editora --- */
+  let notaEditora: NotaEditora = { texto: "", emailCoordinadora: "", corresponsales: [] };
+  if (peek() && esMarcadorNota(peek())) {
+    notaEditora = parseNotaEditora(next(), warnings);
+  } else {
+    warnings.push({ mensaje: 'No se encontró el bloque "Nota de la Editora".' });
+  }
+
+  /* --- Footer: se busca por contenido en lo que queda --- */
+  const footer = parseFooter(blocks.slice(i), warnings);
+
+  /* El .docx nunca trae estos textos/URLs (chrome fijo de la plantilla). */
   const chrome: PlantillaChrome = {
-    eyebrowInternacionales: "Últimas actualizaciones",
-    tituloInternacionales: "Internacionales",
-    tituloRegionales: "Regionales",
     eyebrowNotaEditora: "NOTA DE LA EDITORA",
     tituloFooterRLG: "RLG",
+    colorTitulosFooter: "rgba(255,255,255,0.5)",
     logoUrl: "https://www.gerontologia.org/wp-content/uploads/2025/12/cropped-logo_gerontologia.png",
     imagenLibroUrl: "https://www.gerontologia.org/wp-content/uploads/2022/04/Opcion-por-la-vejez.jpg",
   };
 
-  return {
-    newsletter: {
-      encabezado,
-      editorial,
-      noticiasBreves,
-      ultimasActualizaciones,
-      noticiasPorPais,
-      libroRecomendado,
-      notaEditora,
-      footer,
-      chrome,
-    },
-    warnings,
+  const newsletter: Newsletter = {
+    encabezado,
+    editorial,
+    secciones,
+    ultimasActualizaciones,
+    libroRecomendado,
+    notaEditora,
+    footer,
+    chrome,
   };
+
+  return { newsletter, warnings };
 }
 
-function parseNotaEditora(block: Block | undefined, warnings: ParseWarning[]): NotaEditora {
-  if (!block) {
-    warnings.push({ mensaje: 'No se encontró el bloque "Nota de la Editora".' });
-    return { texto: "", emailCoordinadora: "", corresponsales: [] };
-  }
+/* ------------------------------------------------------------------ */
+/* Emails                                                              */
+/*                                                                      */
+/* Si el texto visible del link es un email, vale ese (es lo que la    */
+/* editora ve en el documento); el href solo se usa si el texto no es  */
+/* un email. Si difieren, se deja un warning para que lo revise.       */
+/* ------------------------------------------------------------------ */
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function emailDesdeHref(href: string | undefined): string {
+  if (!href) return "";
+  if (href.startsWith("mailto:")) return href.replace("mailto:", "").split("?")[0].trim();
+  const toParam = href.match(/[?&]To=([^&]+)/i);
+  return toParam ? decodeURIComponent(toParam[1]).trim() : "";
+}
+
+function emailDeLink(run: Run, warnings: ParseWarning[]): string {
+  const visible = run.text.trim();
+  const delHref = emailDesdeHref(run.href);
+
+  if (EMAIL_REGEX.test(visible)) {
+    if (delHref && delHref.toLowerCase() !== visible.toLowerCase()) {
+      warnings.push({
+        mensaje: `Un link de email muestra ${visible} pero apunta a ${delHref}. Se usó el que se ve en el documento (${visible}).`,
+      });
+    }
+    return visible;
+  }
+  return delHref || visible;
+}
+
+/* ------------------------------------------------------------------ */
+/* Nota de la Editora: texto de intro + lista de corresponsales        */
+/* ------------------------------------------------------------------ */
+
+function parseNotaEditora(block: Block, warnings: ParseWarning[]): NotaEditora {
   const linkRuns = block.runs
     .map((r, idx) => ({ run: r, idx }))
     .filter(({ run }) => run.type === "link");
 
-  // El texto de intro es SOLO lo que aparece antes del primer link (el
-  // mailto de la coordinadora). Tomar todos los runs no-link del bloque
-  // entero arrastra los conectores sueltos entre cada corresponsal
-  // ("en Argentina:", "en Brasil:", etc.), que no son parte de la frase
-  // introductoria y no deberían mostrarse como si lo fueran.
+  // El texto de intro es SOLO lo que aparece antes del primer link (el mailto
+  // de la coordinadora). Tomar todos los runs no-link arrastraría los
+  // conectores sueltos entre cada corresponsal ("en Argentina:", etc.).
   const primerLinkIndex = block.runs.findIndex((r) => r.type === "link");
   const runsIntro = primerLinkIndex === -1 ? block.runs : block.runs.slice(0, primerLinkIndex);
   const texto = runsIntro
@@ -442,15 +611,15 @@ function parseNotaEditora(block: Block | undefined, warnings: ParseWarning[]): N
     return { texto, emailCoordinadora: "", corresponsales: [] };
   }
 
-  const emailCoordinadora = extractEmail(linkRuns[0].run);
+  const emailCoordinadora = emailDeLink(linkRuns[0].run, warnings);
   const corresponsales: Corresponsal[] = [];
 
   linkRuns.slice(1).forEach(({ run, idx }, order) => {
     const precedingText = block.runs[idx - 1];
-    const email = extractEmail(run);
+    const email = emailDeLink(run, warnings);
     const match =
       precedingText?.type === "text"
-        ? precedingText.text.match(/\ben\s+(\S+)\s*:\s*(.+?)\s*[:\-–]\s*$/i)
+        ? precedingText.text.match(/\ben\s+([^:;]+?)\s*:\s*([^:;]+?)\s*[:\-–]?\s*$/i)
         : null;
 
     if (match) {
@@ -477,42 +646,33 @@ function parseNotaEditora(block: Block | undefined, warnings: ParseWarning[]): N
   return { texto, emailCoordinadora, corresponsales };
 }
 
-function extractEmail(run: Run): string {
-  if (!run.href) return run.text.trim();
-  if (run.href.startsWith("mailto:")) return run.href.replace("mailto:", "").trim();
-  const toParam = run.href.match(/[?&]To=([^&]+)/i);
-  if (toParam) return decodeURIComponent(toParam[1]);
-  return run.text.trim();
-}
+/* ------------------------------------------------------------------ */
+/* Footer: cada pieza se busca por su contenido, sin depender del orden */
+/* ------------------------------------------------------------------ */
 
-function parseFooter(blocks: Block[], startIndex: number, warnings: ParseWarning[]): Footer {
-  let i = startIndex;
-  const next = () => blocks[i++];
-
-  const sitioBlock = next();
-  const sitioLink = sitioBlock ? isSoleLinkBlock(sitioBlock) : null;
+function parseFooter(blocks: Block[], warnings: ParseWarning[]): Footer {
+  const sitioLink =
+    blocks
+      .map((b) => isSoleLinkBlock(b))
+      .find((link) => link !== null && /^https?:/i.test(link.href ?? "")) ?? null;
   if (!sitioLink) {
     warnings.push({ mensaje: "No se encontró el link del sitio web en el footer." });
   }
 
-  const responsableBlock = next();
-  const responsableLink = responsableBlock?.runs.find((r) => r.type === "link");
-  if (!responsableBlock || !startsWithNormalized(firstTextRun(responsableBlock), "editora responsable")) {
-    warnings.push({
-      mensaje: 'No se encontró la línea "Editora responsable" en el footer.',
-      contexto: responsableBlock?.text,
-    });
+  const responsableBlock = blocks.find((b) =>
+    startsWithNormalized(firstTextRun(b) || b.text, "editora responsable")
+  );
+  if (!responsableBlock) {
+    warnings.push({ mensaje: 'No se encontró la línea "Editora responsable" en el footer.' });
   }
+  const responsableLink = responsableBlock?.runs.find((r) => r.type === "link");
   const cargoMatch = responsableBlock?.text.match(/,\s*([^,]+)$/);
 
-  const suscripcionBlock = next();
-  const bajaLink = suscripcionBlock?.runs.find((r) => r.type === "link");
-  if (!suscripcionBlock || !startsWithNormalized(suscripcionBlock.text, "usted ha recibido")) {
-    warnings.push({
-      mensaje: "No se encontró el mensaje de gestión de suscripción en el footer.",
-      contexto: suscripcionBlock?.text,
-    });
+  const suscripcionBlock = blocks.find((b) => startsWithNormalized(b.text, "usted ha recibido"));
+  if (!suscripcionBlock) {
+    warnings.push({ mensaje: "No se encontró el mensaje de gestión de suscripción en el footer." });
   }
+  const bajaLink = suscripcionBlock?.runs.find((r) => r.type === "link");
 
   return {
     sitioWeb: sitioLink?.text.trim() ?? "",
